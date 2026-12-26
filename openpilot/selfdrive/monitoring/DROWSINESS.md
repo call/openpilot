@@ -40,7 +40,7 @@ Sleep posture means all of these at once: a face is found, at least one eye is h
 
 1. Do not change `policy.py` or `dmonitoringd.py`. This feature adds suggestions and must not weaken or delay driver monitoring. comma bans forks that weaken it. See `docs/SAFETY.md`.
 2. The two loud driver monitoring alerts must stay audible and visible. The "WAKE UP" alarm may outrank only the quiet first one.
-3. Losing `drowsinessd` must not disengage openpilot. `OPTIONAL_PROCESSES` and the `ignore` list in `selfdrived.py` provide this.
+3. Losing `drowsinessd` must not disengage openpilot, but the driver must be told. "Drowsiness Alerts On" shows at the start of a drive, and "Drowsiness Alerts Off" plays a chime if the process stops. `OPTIONAL_PROCESSES` and the `ignore` list in `selfdrived.py` provide this.
 4. Hidden eyes are not a sign that the driver is alert. Report eye closure as unavailable, and treat hidden eyes with the head tipped back as a warning sign.
 
 ## Check on a device
@@ -85,7 +85,7 @@ The share of time with eyes closed, a common drowsiness measure, did not separat
 
 ## Update from upstream
 
-Events 107 to 110 in `log.capnp` use the next free numbers, and comma may use the same numbers later. When that happens, renumber these events. Logs recorded before the change then show the wrong event name.
+Events 107 to 112 in `log.capnp` use the next free numbers, and comma may use the same numbers later. When that happens, renumber these events. Logs recorded before the change then show the wrong event name.
 
 ## Test
 

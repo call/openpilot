@@ -107,6 +107,8 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     sleepPostureWarning @108;
     sleepPostureCritical @109;
     drowsyReminder @110;
+    drowsinessAlertsOn @111;
+    drowsinessAlertsOff @112;
     steerSaturated @66;
     belowEngageSpeed @67;
     noGps @68;

@@ -48,6 +48,7 @@ IGNORED_SAFETY_MODES = (SafetyModel.silent, SafetyModel.noOutput)
 
 # driving is safe without these, so losing one must not disengage
 OPTIONAL_PROCESSES = {'drowsinessd'}
+DROWSINESSD_START_TIME = 15.
 
 
 class SelfdriveD:
@@ -135,6 +136,7 @@ class SelfdriveD:
     self.startup_cruise_checked = False
     self.dm_lockout_set = False
     self.dm_uncertain_alerted = False
+    self.drowsiness_running: bool | None = None
     self.state_machine = StateMachine()
     self.rk = Ratekeeper(100, print_delay_threshold=None)
 
@@ -213,7 +215,13 @@ class SelfdriveD:
       self.events.add(EventName.breakReminder)
     if self.sm.updated['drowsinessState'] and self.sm['drowsinessState'].drowsyReminder:
       self.events.add(EventName.drowsyReminder)
-    if self.sm.alive['drowsinessState']:
+    # drowsinessd can stop without a disengagement, so tell the driver whether it is working
+    drowsiness_running = self.sm.alive['drowsinessState']
+    if drowsiness_running != self.drowsiness_running and not self.CP.notCar and not SIMULATION and not REPLAY and \
+       (drowsiness_running or self.sm.frame * DT_CTRL > DROWSINESSD_START_TIME):
+      self.events.add(EventName.drowsinessAlertsOn if drowsiness_running else EventName.drowsinessAlertsOff)
+      self.drowsiness_running = drowsiness_running
+    if drowsiness_running:
       if self.sm['drowsinessState'].sleepAlert == SleepAlert.warning:
         self.events.add(EventName.sleepPostureWarning)
       elif self.sm['drowsinessState'].sleepAlert == SleepAlert.critical:
