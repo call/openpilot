@@ -250,6 +250,15 @@ def startup_master_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubM
 
   return StartupAlert("WARNING: This branch is not tested", branch, alert_status=AlertStatus.userPrompt)
 
+def break_reminder_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
+  hours, minutes = divmod(int(sm['drowsinessState'].driveTime / 60), 60)
+  return Alert(
+    "Time for a Break",
+    f"Driving for {hours} h {minutes} min",
+    AlertStatus.normal, AlertSize.mid,
+    Priority.LOWER, VisualAlert.none, AudibleAlert.prompt, 10.)
+
+
 def below_engage_speed_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
   return NoEntryAlert(f"Drive above {get_display_speed(CP.minEnableSpeed, metric)} to engage")
 
@@ -513,6 +522,34 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       "Sleep Detected",
       AlertStatus.userPrompt, AlertSize.full,
       Priority.HIGH, VisualAlert.steerRequired, AudibleAlert.prompt, 3.),
+  },
+
+  EventName.breakReminder: {
+    ET.PERMANENT: break_reminder_alert,
+  },
+
+  EventName.drowsyReminder: {
+    ET.PERMANENT: Alert(
+      "You Seem Drowsy",
+      "Take a Break Soon",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.LOWER, VisualAlert.none, AudibleAlert.prompt, 10.),
+  },
+
+  EventName.sleepPostureWarning: {
+    ET.PERMANENT: Alert(
+      "Are You Awake?",
+      "Look at the Road",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .1),
+  },
+
+  EventName.sleepPostureCritical: {
+    ET.PERMANENT: Alert(
+      "WAKE UP",
+      "Pull Over When Safe",
+      AlertStatus.critical, AlertSize.full,
+      Priority.MID, VisualAlert.steerRequired, AudibleAlert.warningImmediateUser, .1),
   },
 
   EventName.ldw: {
