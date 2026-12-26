@@ -528,6 +528,18 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
     ET.PERMANENT: break_reminder_alert,
   },
 
+  EventName.drowsinessAlertsOn: {
+    ET.PERMANENT: NormalPermanentAlert("Drowsiness Alerts On", duration=4.),
+  },
+
+  EventName.drowsinessAlertsOff: {
+    ET.PERMANENT: Alert(
+      "Drowsiness Alerts Off",
+      "Stopped Working",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, 10.),
+  },
+
   EventName.drowsyReminder: {
     ET.PERMANENT: Alert(
       "You Seem Drowsy",

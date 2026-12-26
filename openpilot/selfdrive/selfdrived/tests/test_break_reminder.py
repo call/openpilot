@@ -88,6 +88,35 @@ class TestBreakReminder(OpenpilotTestCase):
     self.selfdrived.update_events(self.CS)
     assert EventName.sleepPostureCritical not in self.selfdrived.events.names
 
+  def status_events(self):
+    names = [str(e.name) for e in self.selfdrived.events.to_msg()]
+    return [n for n in names if n.startswith('drowsinessAlerts')]
+
+  def test_status_is_shown_once_when_drowsinessd_starts(self):
+    self.step(sleep_posture('none'))
+    assert self.status_events() == ['drowsinessAlertsOn']
+    self.step(sleep_posture('none'))
+    assert self.status_events() == []
+
+  def test_driver_is_told_when_drowsinessd_never_starts(self):
+    self.selfdrived.sm.frame = 1000
+    self.step()
+    assert self.status_events() == []
+    self.selfdrived.sm.frame = 2000
+    self.step()
+    assert self.status_events() == ['drowsinessAlertsOff']
+    self.step()
+    assert self.status_events() == []
+
+  def test_driver_is_told_when_drowsinessd_stops_and_recovers(self):
+    self.step(sleep_posture('none'))
+    self.selfdrived.sm.frame = 2000
+    self.selfdrived.sm.update_msgs(time.monotonic() + 11, [])
+    self.selfdrived.update_events(self.CS)
+    assert self.status_events() == ['drowsinessAlertsOff']
+    self.step(sleep_posture('none'))
+    assert self.status_events() == ['drowsinessAlertsOn']
+
   def test_losing_drowsinessd_does_not_affect_driving(self):
     self.step(stopped_process('drowsinessd'))
     assert EventName.processNotRunning not in self.selfdrived.events.names
