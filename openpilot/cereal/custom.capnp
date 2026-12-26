@@ -10,7 +10,20 @@ $Cxx.namespace("cereal");
 # DO rename the structs
 # DON'T change the identifier (e.g. @0x81c2f05a394cf4af)
 
-struct CustomReserved0 @0x81c2f05a394cf4af {
+struct DrowsinessState @0x81c2f05a394cf4af {
+  # everything here covers the time since the last break
+  driveTime @0 :Float32;  # seconds
+  night @1 :Bool;
+  breakReminder @2 :Bool;  # true in one message per reminder
+
+  # logged for tuning, not used for alerts
+  eyesObserved @3 :Float32;  # share of the last 3 minutes with both eyes visible
+  eyeClosure @4 :Float32;  # share of that visible time with eyes closed (PERCLOS)
+  eyeClosureValid @5 :Bool;
+  eyeClosureBaseline @6 :Float32;  # the same share over the first 10 minutes
+  eyeClosureBaselineValid @7 :Bool;
+  longBlinkCount @8 :UInt32;  # closures of 0.5s or longer
+  sleepEpisodeCount @9 :UInt32;  # sleep detections that ended before a driver monitoring alert
 }
 
 struct CustomReserved1 @0xaedffd8f31e7b55d {

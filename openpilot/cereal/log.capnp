@@ -103,6 +103,7 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     startupCruiseCanceled @105;
     fcw @65;
     sleepWarning @106;
+    breakReminder @107;
     steerSaturated @66;
     belowEngageSpeed @67;
     noGps @68;
@@ -2654,7 +2655,7 @@ struct Event {
     # DO change the name of the field and struct
     # DON'T change the ID (e.g. @107)
     # DON'T change which struct it points to
-    customReserved0 @107 :Custom.CustomReserved0;
+    drowsinessState @107 :Custom.DrowsinessState;
     customReserved1 @108 :Custom.CustomReserved1;
     customReserved2 @109 :Custom.CustomReserved2;
     customReserved3 @110 :Custom.CustomReserved3;

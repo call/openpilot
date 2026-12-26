@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+from dataclasses import asdict
+
+import openpilot.cereal.messaging as messaging
+from opendbc.car.structs import car
+from openpilot.common.gps import get_gps_location_service
+from openpilot.common.params import Params
+from openpilot.selfdrive.monitoring.drowsiness import DriveSession, DrowsinessMonitor, is_night
+
+PUBLISH_INTERVAL = 1.
+SAVE_INTERVAL = 60.
+
+
+def main():
+  params = Params()
+  gps_service = get_gps_location_service(params)
+  pm = messaging.PubMaster(['drowsinessState'])
+  sm = messaging.SubMaster(['driverStateV2', 'driverMonitoringState', 'carState', gps_service], poll='driverStateV2')
+
+  saved = params.get("DriveSession")
+  monitor = DrowsinessMonitor(DriveSession(**saved) if saved else None)
+  night = False
+  remind = False
+  last_publish_t = last_save_t = 0.
+
+  while True:
+    # returns after a timeout without driverStateV2, so the break timer works without the camera
+    sm.update()
+
+    gps = sm[gps_service]
+    if sm.updated[gps_service] and gps.hasFix:
+      night = is_night(gps.unixTimestampMillis, gps.longitude)
+
+    if not sm.updated['carState']:
+      continue
+    t = sm.logMonoTime['carState'] / 1e9
+    driving = sm['carState'].gearShifter != car.CarState.GearShifter.park
+    remind |= monitor.update_drive_time(t, driving, night)
+
+    if driving and sm.updated['driverStateV2']:
+      ds = sm['driverStateV2']
+      monitor.update_eyes(ds.rightDriverData if sm['driverMonitoringState'].isRHD else ds.leftDriverData)
+
+    if t - last_publish_t >= PUBLISH_INTERVAL:
+      msg = messaging.new_message('drowsinessState', valid=True)
+      monitor.fill_msg(msg.drowsinessState)
+      msg.drowsinessState.night = night
+      msg.drowsinessState.breakReminder = remind
+      pm.send('drowsinessState', msg)
+      remind = False
+      last_publish_t = t
+
+    if t - last_save_t >= SAVE_INTERVAL:
+      params.put("DriveSession", asdict(monitor.session))
+      last_save_t = t
+
+
+if __name__ == "__main__":
+  main()
