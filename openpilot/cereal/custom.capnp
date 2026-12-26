@@ -16,6 +16,17 @@ struct DrowsinessState @0x81c2f05a394cf4af {
   night @1 :Bool;
   breakReminder @2 :Bool;  # true in one message per reminder
 
+  sleepAlert @10 :SleepAlert;
+  enum SleepAlert {
+    none @0;
+    warning @1;
+    critical @2;
+  }
+
+  # share of the last 5 minutes with the head tipped back and the eyes nearly closed
+  drowsyFraction @11 :Float32;
+  drowsyReminder @12 :Bool;  # true in one message per reminder
+
   # logged for tuning, not used for alerts
   eyesObserved @3 :Float32;  # share of the last 3 minutes with both eyes visible
   eyeClosure @4 :Float32;  # share of that visible time with eyes closed (PERCLOS)

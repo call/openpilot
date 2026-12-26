@@ -5,7 +5,7 @@ import openpilot.cereal.messaging as messaging
 from opendbc.car.structs import car
 from openpilot.common.gps import get_gps_location_service
 from openpilot.common.params import Params
-from openpilot.selfdrive.monitoring.drowsiness import DriveSession, DrowsinessMonitor, is_night
+from openpilot.selfdrive.monitoring.drowsiness import DM_SETTINGS, DriveSession, DrowsinessMonitor, is_night
 
 PUBLISH_INTERVAL = 1.
 SAVE_INTERVAL = 60.
@@ -20,8 +20,9 @@ def main():
   saved = params.get("DriveSession")
   monitor = DrowsinessMonitor(DriveSession(**saved) if saved else None)
   night = False
-  remind = False
+  remind = drowsy = False
   last_publish_t = last_save_t = 0.
+  last_level = monitor.sleep_posture.level
 
   while True:
     # returns after a timeout without driverStateV2, so the break timer works without the camera
@@ -39,16 +40,26 @@ def main():
 
     if driving and sm.updated['driverStateV2']:
       ds = sm['driverStateV2']
-      monitor.update_eyes(ds.rightDriverData if sm['driverMonitoringState'].isRHD else ds.leftDriverData)
+      dm = sm['driverMonitoringState']
+      driver_data = ds.rightDriverData if dm.isRHD else ds.leftDriverData
+      monitor.update_eyes(driver_data)
+      drowsy |= monitor.update_posture(driver_data, dm.visionPolicyState.pose.pitch, sm['carState'].vEgo > DM_SETTINGS._ALERT_MIN_SPEED)
 
-    if t - last_publish_t >= PUBLISH_INTERVAL:
+    # without new camera scores, an active alarm could never end
+    if not driving or not sm.alive['driverStateV2']:
+      monitor.clear_sleep_alert()
+
+    level = monitor.sleep_posture.level
+    if t - last_publish_t >= PUBLISH_INTERVAL or level != last_level:
       msg = messaging.new_message('drowsinessState', valid=True)
       monitor.fill_msg(msg.drowsinessState)
       msg.drowsinessState.night = night
       msg.drowsinessState.breakReminder = remind
+      msg.drowsinessState.drowsyReminder = drowsy
       pm.send('drowsinessState', msg)
-      remind = False
+      remind = drowsy = False
       last_publish_t = t
+      last_level = level
 
     if t - last_save_t >= SAVE_INTERVAL:
       params.put("DriveSession", asdict(monitor.session))

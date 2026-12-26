@@ -1,92 +1,77 @@
 # Drowsiness monitoring
 
-This branch suggests breaks on long drives and logs drowsiness signals. The goal of stage 2 is to use those signals to suggest a break when the driver looks tired.
+This branch suggests breaks, warns when the driver looks drowsy, and sounds an alarm when the driver appears to be asleep. It adds to driver monitoring and does not replace it. No alert here makes it safe to drive tired.
 
 Last updated: 2026-12-25.
 
 ## Status
 
-| Stage | Scope | State |
+| Part | State |
+|---|---|
+| Break reminder from driving time | Built. Tested on a computer only. |
+| Sleep alerts from head and eye position | Built. Tested on recorded drives, not yet in a car. |
+| Signal logging for tuning | Built. Tested on a computer only. |
+
+## What it does
+
+| Level | Trigger | Alert |
 |---|---|---|
-| 1 | Break reminder from driving time, and signal logging | Built and tested on a computer. Not yet run on a device or in a car. |
-| 2 | Break suggestion from drowsiness signals | Not started. Needs logs from real drives. |
+| Break reminder | 2 hours of driving, or 90 minutes at night, then every 30 minutes | "Time for a Break", one chime |
+| Suspected drowsiness | Sleep posture for 8% of the last 5 minutes (24 seconds in total), at most every 15 minutes | "You Seem Drowsy", one chime |
+| Possible sleep | Sleep posture for 8 of the last 10 seconds | "Are You Awake?", one chime |
+| Likely sleep | 5 seconds later, unless the posture has been absent for 2 seconds | "WAKE UP", loud alarm until it has |
 
-## What stage 1 does
+Sleep posture means all of these at once: a face is found, at least one eye is hard to see, the average closed-eye score is above 0.5, and the head is tipped back more than 0.17 rad from the driver's usual position. Driver monitoring misses this case. Its closed-eye check needs both eyes clearly visible, and looking up never counts as distracted.
 
-- Shows "Time for a Break" after 2 hours of driving, or 90 minutes at night, and repeats every 30 minutes.
-- Treats 15 minutes without driving as a break. Shorter stops pause the timer. A device restart clears it.
-- Publishes `drowsinessState` once a second. It is in both the full logs (rlog) and the small logs (qlog).
-- Never alerts on the drowsiness signals.
+- The usual head position is the average since the last break, from frames where both eyes are visible. Sleep alerts start after 60 seconds of those frames.
+- Sleep alerts work with openpilot engaged or not, above 10 km/h. They only inform. They do not slow the car or disengage.
+- 15 minutes without driving counts as a break. Shorter stops pause the timer. A device restart clears it.
+- `drowsinessState` is published once a second and when an alert level changes. It is in the full logs (rlog) and the small logs (qlog).
 
 | File | Purpose |
 |---|---|
-| `drowsiness.py` | Timer, signals, and all time limits |
+| `drowsiness.py` | Timer, alerts, signals, and all limits |
 | `drowsinessd.py` | Process that reads the camera scores and publishes `drowsinessState` |
-| `test_drowsiness.py` | Timer and signal tests |
+| `test_drowsiness.py` | Timer, alert, and signal tests |
 | `../selfdrived/tests/test_break_reminder.py` | Alert priority and failure tests |
 | `../../cereal/custom.capnp` | `DrowsinessState` fields |
 
 ## Rules to keep
 
 1. Do not change `policy.py` or `dmonitoringd.py`. This feature adds suggestions and must not weaken or delay driver monitoring. comma bans forks that weaken it. See `docs/SAFETY.md`.
-2. Driver monitoring alerts take priority over anything from this feature.
+2. The two loud driver monitoring alerts must stay audible and visible. The "WAKE UP" alarm may outrank only the quiet first one.
 3. Losing `drowsinessd` must not disengage openpilot. `OPTIONAL_PROCESSES` and the `ignore` list in `selfdrived.py` provide this.
-4. When the eyes are not visible, report the signal as unavailable. Never report it as "not drowsy".
+4. Hidden eyes are not a sign that the driver is alert. Report eye closure as unavailable, and treat hidden eyes with the head tipped back as a warning sign.
 
-## Finish stage 1 on a device
+## Check on a device
 
 - [ ] Install from `installer.comma.ai/call/drowsiness-break-reminder`. This address is untested. The device compiles the branch on first start.
 - [ ] While parked, confirm openpilot starts without errors and `drowsinessd` is running.
 - [ ] On a short drive, confirm openpilot engages normally and `drowsinessState` is in the log.
-- [ ] Look at the reminder on the device screen. To see it quickly, lower `DRIVE_LIMIT_DAY` temporarily.
+- [ ] Look at each alert on the device screen. To see the reminder quickly, lower `DRIVE_LIMIT_DAY` temporarily.
+- [ ] While parked, listen to the "WAKE UP" sound and confirm it is loud enough.
 - [ ] Measure the CPU use of `drowsinessd`. The 4% budget in `test_onroad.py` is a guess.
 - [ ] Decide whether to move the feature onto the 1.0 release. This branch is based on `master` at `8acf04083`, which includes unreleased changes.
 
-## Stage 2 plan
+## Results on recorded drives
 
-### 1. Collect drives
+`DrowsinessMonitor` was run on 12.4 hours of recorded driving by one driver, 53 drives, at the full 20 Hz.
 
-- Save normal drives from different times of day, with and without glasses.
-- After each drive, write down the route, the time, and how sleepy the driver felt on a 1 to 9 scale (the Karolinska Sleepiness Scale).
-- Do not drive tired to collect data. Use drives that already happened.
-- Older drives also work. `driverStateV2` holds the raw scores, at 20 Hz in rlogs and 2 Hz in qlogs. The 2 Hz rate is enough for the share of time with eyes closed, but not for blink length.
+- One drive had a confirmed long spell of missed sleep posture. The first loud alarm came about 26 minutes before it and the first drowsiness warning about 20 minutes before it. During the spell, the loud alarm came about 17 seconds in.
+- Three other drives got a drowsiness warning, and the loud alarm would have sounded 5 times on them. The driver thinks they may have been tired on two of those drives. The third, with 3 of the 5 alarms, is unknown.
+- The other 49 drives had no sleep alerts.
 
-### 2. Check that the camera model sees enough
+The limits were chosen using these same drives, so these numbers are a best case. Nobody heard the chime in the recordings, so the count of loud alarms is a worst case.
 
-Do this before writing any alert. For each drive, look at `eyesObserved` and compare the eye and sleep scores with the cabin video, if it was recorded.
+The share of time with eyes closed, a common drowsiness measure, did not separate drowsy from alert driving here.
 
-Stop here if the model often misses closed eyes, for example with the head tipped back. No threshold fixes a missed detection. The options then are camera position, or reporting the drive to comma.
+## Next steps
 
-### 3. Build an offline scoring script
-
-Feed logged `carState` and `driverStateV2` messages through `DrowsinessMonitor` and print the signals over time. The class has no messaging code, so the same code runs offline and on the device. Use `rightDriverData` when `driverMonitoringState.isRHD` is true.
-
-### 4. Choose the signals
-
-| Signal | Status | Question to answer |
-|---|---|---|
-| Eye closure compared with baseline | Logged | Does it rise on tired drives and stay flat on alert ones? |
-| Long blinks per minute | Logged as a total | Is 0.5 seconds the right length? |
-| Short sleep detections | Logged as a total | How many are false, such as looking down? |
-| Head nods | Not logged | Can a slow drop and quick recovery be told apart from a glance down? |
-| Driving time and night | Logged | Should they lower the threshold? |
-
-Published drowsiness thresholds for eye closure (PERCLOS) do not carry over directly. They measure how far the eyelid is closed, and openpilot's score is the probability that the eye is closed.
-
-The baseline comes from the first 10 minutes with visible eyes. It is wrong if the driver starts the drive tired, so also consider a baseline kept across drives.
-
-### 5. Set and test the threshold
-
-- Choose the threshold on some drives and test it on others.
-- Agree on an acceptable false alarm rate first. Suggested starting point: no more than one false suggestion in 10 hours of alert driving.
-- Require the signal to last for minutes, not seconds.
-
-### 6. Add the alert
-
-- Run it silently first: log when it would have fired, and review a few weeks of drives.
-- Then add a separate event, such as "You Seem Tired / Consider a break", with a priority below driver monitoring and a long wait between repeats.
-- Test the priority, a stopped process, and hidden eyes.
-- Consider a settings toggle. Stage 1 has none.
+1. Collect new drives with this version installed. After each one, note how sleepy the driver felt on a 1 to 9 scale (the Karolinska Sleepiness Scale). Do not drive tired to collect data.
+2. Count false alarms on the new drives. Suggested limit: no more than one loud alarm in 10 hours of alert driving.
+3. Look for other sleep postures, such as the head dropping forward with the eyes partly closed. Driver monitoring catches some of these, but only past its own limits.
+4. Decide whether an ignored "WAKE UP" alarm should also slow the car, as driver monitoring does. This changes vehicle control, so it needs its own design and safety testing.
+5. Consider a settings toggle.
 
 ## Known limits
 
@@ -94,11 +79,13 @@ The baseline comes from the first 10 minutes with visible eyes. It is wrong if t
 - Night uses solar time from GPS longitude, so it can differ from clock time by an hour or more. Without GPS, the 2-hour limit applies.
 - The session is saved once a minute, so a restart can lose up to a minute.
 - The 3-minute eye window is not saved across restarts.
+- The sleep alerts recognize one posture, seen in one driver. Sunglasses, other seating positions, and other drivers are untested.
+- A driver who starts the drive with the head tipped back gets a wrong usual position.
 - Signal timing assumes 20 camera frames a second. Dropped frames make closures look shorter.
 
 ## Update from upstream
 
-`breakReminder @107` in `log.capnp` uses the next free event number, and comma may use the same number later. When that happens, give `breakReminder` a new number. Logs recorded before the change then show the wrong event name.
+Events 107 to 110 in `log.capnp` use the next free numbers, and comma may use the same numbers later. When that happens, renumber these events. Logs recorded before the change then show the wrong event name.
 
 ## Test
 
@@ -115,6 +102,6 @@ On macOS, `test_recv_one_retry` in `openpilot/cereal` fails with or without thes
 Before each release of this branch, also replay a real drive through `selfdrived` and compare it with `master`:
 
 1. Replay a segment from `test_processes.py` with `replay_process_with_name("selfdrived", ...)` on both versions. The output should be identical.
-2. Repeat with `drowsinessd` marked as stopped in `managerState` and a reminder injected. `enabled`, `active`, `state`, and `engageable` should not change.
+2. Repeat with `drowsinessd` marked as stopped in `managerState` and each alert injected. `enabled`, `active`, `state`, and `engageable` should not change.
 
-Both checks passed for stage 1 on `regen1455E3B4BDF|2025-04-09--03-26-06--0`. On macOS, the replay needs the `fork` start method, and its cleanup raises a `ProcessLookupError` that can be ignored.
+Both checks passed on `regen1455E3B4BDF|2025-04-09--03-26-06--0`. On macOS, the replay needs the `fork` start method, and its cleanup raises a `ProcessLookupError` that can be ignored.

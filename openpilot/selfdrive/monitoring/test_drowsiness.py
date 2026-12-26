@@ -127,3 +127,81 @@ class TestDrowsinessSignals(OpenpilotTestCase):
       watch(monitor, sleep, asleep=True)
     watch(monitor, 2)
     assert signals(monitor).sleepEpisodeCount == 1
+
+
+class TestSleepPosture(OpenpilotTestCase):
+  UPRIGHT = 0.15
+  HEAD_BACK = 0.46
+
+  def setup_method(self):
+    self.monitor = DrowsinessMonitor()
+    self.drowsy_reminders = 0
+    self.run_posture(90)
+
+  def run_posture(self, seconds, pitch=UPRIGHT, blink=0.2, eyes=0.9, face=0.95, moving=True):
+    """Returns when each alert level was first reached, in seconds."""
+    d = log.DriverStateV2.new_message().leftDriverData
+    d.faceProb, d.leftEyeProb, d.rightEyeProb = face, eyes, eyes
+    d.leftBlinkProb = d.rightBlinkProb = blink
+    reached = {}
+    for i in range(round(seconds / DT_DMON)):
+      self.drowsy_reminders += self.monitor.update_posture(d, pitch, moving)
+      reached.setdefault(str(signals(self.monitor).sleepAlert), i * DT_DMON)
+    return reached
+
+  def asleep(self, seconds, **kwargs):
+    return self.run_posture(seconds, **{'pitch': self.HEAD_BACK, 'blink': 0.72, 'eyes': 0.35, **kwargs})
+
+  def level(self):
+    return str(signals(self.monitor).sleepAlert)
+
+  def test_warns_then_escalates(self):
+    reached = self.asleep(60)
+    self.assertAlmostEqual(reached['warning'], 8, delta=0.2)
+    self.assertAlmostEqual(reached['critical'], 13, delta=0.3)
+    assert self.level() == 'critical'
+
+  def test_reacting_to_the_warning_prevents_the_alarm(self):
+    self.asleep(9)
+    assert self.level() == 'warning'
+    assert 'critical' not in self.run_posture(30)
+    assert self.level() == 'none'
+
+  def test_alarm_continues_through_a_brief_glance(self):
+    self.asleep(20)
+    self.run_posture(1)
+    assert self.level() == 'critical'
+    self.run_posture(1.1)
+    assert self.level() == 'none'
+
+  def test_a_long_sleep_does_not_become_the_usual_posture(self):
+    self.asleep(20 * MINUTE)
+    assert self.level() == 'critical'
+
+  def test_normal_driving_does_not_alert(self):
+    for posture in ({'pitch': self.HEAD_BACK},  # looking up, eyes open
+                    {'blink': 0.72},  # squinting, head level
+                    {'eyes': 0.3, 'blink': 0.72}):  # eyes hidden, head level
+      assert list(self.run_posture(60, **posture)) == ['none']
+
+  def test_no_alert_when_stopped_or_without_a_face(self):
+    assert list(self.asleep(60, moving=False)) == ['none']
+    assert list(self.asleep(60, face=0.5)) == ['none']
+
+  def test_short_spells_suggest_a_break_before_any_alarm(self):
+    for _ in range(12):
+      assert 'warning' not in self.asleep(4)
+      self.run_posture(16)
+    assert self.drowsy_reminders == 1
+
+  def test_occasional_spells_do_not_suggest_a_break(self):
+    for _ in range(20):
+      self.asleep(2)
+      self.run_posture(58)
+    assert self.drowsy_reminders == 0
+
+  def test_break_suggestion_repeats_only_after_a_while(self):
+    for _ in range(3 * 20):
+      self.asleep(4)
+      self.run_posture(16)
+    assert self.drowsy_reminders == 2

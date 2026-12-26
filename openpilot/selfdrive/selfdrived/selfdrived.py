@@ -5,7 +5,7 @@ import threading
 
 import openpilot.cereal.messaging as messaging
 
-from openpilot.cereal import log
+from openpilot.cereal import custom, log
 from opendbc.car.structs import car
 from openpilot.cereal.visionipc import VisionStreamType
 from msgq.visionipc import VisionIpcClient
@@ -41,6 +41,7 @@ EventName = log.OnroadEvent.EventName
 ButtonType = car.CarState.ButtonEvent.Type
 SafetyModel = car.CarParams.SafetyModel
 AlertLevel = log.DriverMonitoringState.AlertLevel
+SleepAlert = custom.DrowsinessState.SleepAlert
 MonitoringPolicy = log.DriverMonitoringState.MonitoringPolicy
 
 IGNORED_SAFETY_MODES = (SafetyModel.silent, SafetyModel.noOutput)
@@ -210,6 +211,13 @@ class SelfdriveD:
 
     if self.sm.updated['drowsinessState'] and self.sm['drowsinessState'].breakReminder:
       self.events.add(EventName.breakReminder)
+    if self.sm.updated['drowsinessState'] and self.sm['drowsinessState'].drowsyReminder:
+      self.events.add(EventName.drowsyReminder)
+    if self.sm.alive['drowsinessState']:
+      if self.sm['drowsinessState'].sleepAlert == SleepAlert.warning:
+        self.events.add(EventName.sleepPostureWarning)
+      elif self.sm['drowsinessState'].sleepAlert == SleepAlert.critical:
+        self.events.add(EventName.sleepPostureCritical)
 
     # Don't add any more events while in dashcam mode
     if self.CP.passive:

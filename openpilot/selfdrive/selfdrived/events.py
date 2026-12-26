@@ -528,6 +528,30 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
     ET.PERMANENT: break_reminder_alert,
   },
 
+  EventName.drowsyReminder: {
+    ET.PERMANENT: Alert(
+      "You Seem Drowsy",
+      "Take a Break Soon",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.LOWER, VisualAlert.none, AudibleAlert.prompt, 10.),
+  },
+
+  EventName.sleepPostureWarning: {
+    ET.PERMANENT: Alert(
+      "Are You Awake?",
+      "Look at the Road",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .1),
+  },
+
+  EventName.sleepPostureCritical: {
+    ET.PERMANENT: Alert(
+      "WAKE UP",
+      "Pull Over When Safe",
+      AlertStatus.critical, AlertSize.full,
+      Priority.MID, VisualAlert.steerRequired, AudibleAlert.warningImmediateUser, .1),
+  },
+
   EventName.ldw: {
     ET.PERMANENT: Alert(
       "Lane Departure Detected",
