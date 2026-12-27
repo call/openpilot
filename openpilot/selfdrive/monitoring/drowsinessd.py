@@ -12,6 +12,7 @@ from openpilot.selfdrive.monitoring.drowsiness import DM_SETTINGS, DriveSession,
 
 PUBLISH_INTERVAL = 1.
 SAVE_INTERVAL = 60.
+PREVIEW_CHECK_FRAMES = 20
 
 # The prebuilt programs in this release only know their original params and services. The session is kept in
 # shared memory, which a reboot clears, and loggerd gets a copy of each message on a service it already logs.
@@ -34,15 +35,18 @@ def save_session(session: DriveSession) -> None:
 
 
 def main():
-  gps_service = get_gps_location_service(Params())
+  params = Params()
+  gps_service = get_gps_location_service(params)
   pm = messaging.PubMaster(['drowsinessState', LOG_SERVICE])
   sm = messaging.SubMaster(['driverStateV2', 'driverMonitoringState', 'carState', gps_service], poll='driverStateV2')
 
-  monitor = DrowsinessMonitor(load_session())
+  # the driver camera preview is a parked test: alerts act as if the car were moving, and the drive is not affected
+  preview = params.get_bool("IsDriverViewEnabled")
+  monitor = DrowsinessMonitor(None if preview else load_session())
   night = False
   remind = drowsy = False
   last_publish_t = last_save_t = 0.
-  last_level = monitor.sleep_posture.level
+  last_level = monitor.sleep_alert
 
   while True:
     # returns after a timeout without driverStateV2, so the break timer works without the camera
@@ -52,24 +56,33 @@ def main():
     if sm.updated[gps_service] and gps.hasFix:
       night = is_night(gps.unixTimestampMillis, gps.longitude)
 
-    if not sm.updated['carState']:
+    if sm.updated['driverStateV2'] and sm['driverStateV2'].frameId % PREVIEW_CHECK_FRAMES == 0:
+      was_preview, preview = preview, params.get_bool("IsDriverViewEnabled")
+      if preview != was_preview:
+        monitor = DrowsinessMonitor(None if preview else load_session())
+
+    clock = 'driverStateV2' if preview else 'carState'
+    if not sm.updated[clock]:
       continue
-    t = sm.logMonoTime['carState'] / 1e9
-    driving = sm['carState'].gearShifter != car.CarState.GearShifter.park
-    remind |= monitor.update_drive_time(t, driving, night)
+    t = sm.logMonoTime[clock] / 1e9
+    driving = preview or sm['carState'].gearShifter != car.CarState.GearShifter.park
+    moving = preview or sm['carState'].vEgo > DM_SETTINGS._ALERT_MIN_SPEED
+    if not preview:
+      remind |= monitor.update_drive_time(t, driving, night)
 
     if driving and sm.updated['driverStateV2']:
       ds = sm['driverStateV2']
       dm = sm['driverMonitoringState']
       driver_data = ds.rightDriverData if dm.isRHD else ds.leftDriverData
       monitor.update_eyes(driver_data)
-      drowsy |= monitor.update_posture(driver_data, dm.visionPolicyState.pose.pitch, sm['carState'].vEgo > DM_SETTINGS._ALERT_MIN_SPEED)
+      monitor.update_eyes_closed(driver_data, moving)
+      drowsy |= monitor.update_posture(driver_data, dm.visionPolicyState.pose.pitch, moving)
 
     # without new camera scores, an active alarm could never end
     if not driving or not sm.alive['driverStateV2']:
       monitor.clear_sleep_alert()
 
-    level = monitor.sleep_posture.level
+    level = monitor.sleep_alert
     if t - last_publish_t >= PUBLISH_INTERVAL or level != last_level:
       msg = messaging.new_message('drowsinessState', valid=True)
       monitor.fill_msg(msg.drowsinessState)
@@ -83,7 +96,7 @@ def main():
       last_publish_t = t
       last_level = level
 
-    if t - last_save_t >= SAVE_INTERVAL:
+    if not preview and t - last_save_t >= SAVE_INTERVAL:
       save_session(monitor.session)
       last_save_t = t
 

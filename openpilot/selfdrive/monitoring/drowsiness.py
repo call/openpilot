@@ -8,6 +8,7 @@ from openpilot.selfdrive.monitoring.policy import DRIVER_MONITOR_SETTINGS
 
 DM_SETTINGS = DRIVER_MONITOR_SETTINGS()
 SleepAlert = custom.DrowsinessState.SleepAlert
+EyesClosedCheck = custom.DrowsinessState.EyesClosedCheck
 
 DRIVE_LIMIT_DAY = 2 * 60 * 60.
 DRIVE_LIMIT_NIGHT = 90 * 60.
@@ -30,9 +31,21 @@ SLEEP_POSTURE_BLINK = 0.5
 SLEEP_POSTURE_HEAD_BACK = 0.17  # rad above the driver's usual pitch
 SLEEP_POSTURE_WINDOW = 10.
 SLEEP_POSTURE_FRACTION = 0.8
-SLEEP_POSTURE_ESCALATE_TIME = 5.  # an awake driver has reacted to the warning by now
-SLEEP_POSTURE_CLEAR_TIME = 2.
 USUAL_PITCH_MIN_TIME = 60.
+
+# Eyes closed with the head in any position. The closed-eye score depends on the light: open eyes score about 0.3
+# by day and 0.6 in the dark, and closed eyes score 0.7 to 0.85. So compare with the driver's own recent level.
+EYES_CLOSED_WINDOW = 5.
+EYES_CLOSED_FRACTION = 0.9
+EYES_CLOSED_RISE = 0.3
+EYES_CLOSED_MIN_BLINK = 0.6
+OPEN_EYE_WINDOW = 5 * 60.
+OPEN_EYE_MIN_TIME = 60.
+OPEN_EYE_MAX_LEVEL = 0.55  # above this, closed eyes rarely score high enough to stand out
+
+ALERT_ESCALATE_TIME = 5.  # an awake driver has reacted to the warning by now
+ALERT_CLEAR_TIME = 2.
+ALERT_CLEAR_FRACTION = 0.8  # normal blinks must not keep the alarm going
 
 # The same posture in short spells is an early sign of drowsiness
 DROWSY_WINDOW = 5 * 60.
@@ -75,14 +88,18 @@ class EpisodeCounter:
     return MIN_EPISODE_TIME <= duration < self.max_time
 
 
-class SleepPostureAlert:
+class SustainedAlert:
   """Warns once, then escalates until the driver has looked normal for a moment."""
 
-  def __init__(self):
-    self.matches = np.zeros(int(SLEEP_POSTURE_WINDOW / DT_DMON), dtype=bool)
+  def __init__(self, window: float, fraction: float):
+    self.window = window
+    self.fraction = fraction
+    self.reset()
+
+  def reset(self) -> None:
+    self.matches = np.zeros(int(self.window / DT_DMON), dtype=bool)
     self.frame = 0
     self.active_frames = 0
-    self.clear_frames = 0
 
   def update(self, match: bool) -> None:
     self.matches[self.frame % len(self.matches)] = match
@@ -90,18 +107,39 @@ class SleepPostureAlert:
 
     if self.active_frames:
       self.active_frames += 1
-      self.clear_frames = 0 if match else self.clear_frames + 1
-      if self.clear_frames * DT_DMON >= SLEEP_POSTURE_CLEAR_TIME:
-        self.__init__()
-    elif np.count_nonzero(self.matches) >= SLEEP_POSTURE_FRACTION * len(self.matches):
+      recent = self.matches[(self.frame - 1 - np.arange(int(ALERT_CLEAR_TIME / DT_DMON))) % len(self.matches)]
+      if np.count_nonzero(~recent) >= ALERT_CLEAR_FRACTION * len(recent):
+        self.reset()
+    elif np.count_nonzero(self.matches) >= self.fraction * len(self.matches):
       self.active_frames = 1
-      self.clear_frames = 0
 
   @property
   def level(self):
     if not self.active_frames:
       return SleepAlert.none
-    return SleepAlert.critical if self.active_frames * DT_DMON > SLEEP_POSTURE_ESCALATE_TIME else SleepAlert.warning
+    return SleepAlert.critical if self.active_frames * DT_DMON > ALERT_ESCALATE_TIME else SleepAlert.warning
+
+
+class OpenEyeLevel:
+  """The driver's usual closed-eye score in the current light. Mostly open eyes, so the median ignores blinks."""
+
+  def __init__(self):
+    self.scores = np.zeros(int(OPEN_EYE_WINDOW / DT_DMON))
+    self.frames = 0
+    self.level: float | None = None
+
+  def update(self, blink: float) -> None:
+    self.scores[self.frames % len(self.scores)] = blink
+    self.frames += 1
+    # once a second is enough, and keeps the median cheap
+    if self.frames * DT_DMON >= OPEN_EYE_MIN_TIME and self.frames % int(1 / DT_DMON) == 0:
+      self.level = float(np.median(self.scores[:self.frames]))
+
+  @property
+  def check(self):
+    if self.level is None:
+      return EyesClosedCheck.learning
+    return EyesClosedCheck.ready if self.level <= OPEN_EYE_MAX_LEVEL else EyesClosedCheck.unavailable
 
 
 class DrowsinessMonitor:
@@ -112,7 +150,9 @@ class DrowsinessMonitor:
     self._reset_eyes()
 
   def _reset_eyes(self):
-    self.sleep_posture = SleepPostureAlert()
+    self.sleep_posture = SustainedAlert(SLEEP_POSTURE_WINDOW, SLEEP_POSTURE_FRACTION)
+    self.eyes_closed = SustainedAlert(EYES_CLOSED_WINDOW, EYES_CLOSED_FRACTION)
+    self.open_eyes = OpenEyeLevel()
     window = int(EYE_WINDOW / DT_DMON)
     self.seen = np.zeros(window, dtype=bool)
     self.closed = np.zeros(window, dtype=bool)
@@ -162,7 +202,24 @@ class DrowsinessMonitor:
     s.sleep_episodes += self.sleep_episode.update(face and driver_data.sleepProb > DM_SETTINGS._SLEEP_THRESH)
 
   def clear_sleep_alert(self) -> None:
-    self.sleep_posture = SleepPostureAlert()
+    self.sleep_posture.reset()
+    self.eyes_closed.reset()
+
+  @property
+  def sleep_alert(self):
+    return max(self.sleep_posture.level, self.eyes_closed.level)
+
+  def update_eyes_closed(self, driver_data, moving: bool) -> None:
+    if not moving:
+      return
+
+    seen = driver_data.faceProb > DM_SETTINGS._FACE_THRESHOLD and driver_data.sunglassesProb < DM_SETTINGS._SG_THRESHOLD and \
+           min(driver_data.leftEyeProb, driver_data.rightEyeProb) > DM_SETTINGS._EYE_THRESHOLD
+    blink = (driver_data.leftBlinkProb + driver_data.rightBlinkProb) / 2
+    level = self.open_eyes.level
+    self.eyes_closed.update(seen and level is not None and blink > max(EYES_CLOSED_MIN_BLINK, level + EYES_CLOSED_RISE))
+    if seen:
+      self.open_eyes.update(blink)
 
   def update_posture(self, driver_data, pitch: float, moving: bool) -> bool:
     """Returns True when the driver shows early signs of drowsiness and a break should be suggested."""
@@ -202,7 +259,9 @@ class DrowsinessMonitor:
     s = self.session
     seen = int(np.count_nonzero(self.seen))
     msg.driveTime = s.drive_time
-    msg.sleepAlert = self.sleep_posture.level
+    msg.sleepAlert = self.sleep_alert
+    msg.eyesClosedCheck = self.open_eyes.check
+    msg.openEyeLevel = self.open_eyes.level or 0.
     msg.drowsyFraction = self.drowsy_fraction
     msg.eyesObserved = seen / len(self.seen)
     msg.eyeClosureValid = msg.eyesObserved >= MIN_EYES_OBSERVED
