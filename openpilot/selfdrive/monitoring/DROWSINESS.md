@@ -2,14 +2,16 @@
 
 This branch suggests breaks, warns when the driver looks drowsy, and sounds an alarm when the driver appears to be asleep. It adds to driver monitoring and does not replace it. No alert here makes it safe to drive tired.
 
-Last updated: 2026-12-25.
+Last updated: 2026-12-26.
 
 ## Status
 
 | Part | State |
 |---|---|
 | Break reminder from driving time | Built. Tested on a computer only. |
-| Sleep alerts from head and eye position | Built. Tested on recorded drives, not yet in a car. |
+| Sleep alerts with the head tipped back | Built. Worked in a car at night. |
+| Sleep alerts for closed eyes in daylight | Built. Tested on recorded drives, not yet in a car. |
+| Parked test in the driver camera preview | Built. Tested with recorded camera scores, not yet with the live camera. |
 | Signal logging for tuning | Built. Tested on a computer only. |
 
 ## What it does
@@ -18,10 +20,15 @@ Last updated: 2026-12-25.
 |---|---|---|
 | Break reminder | 2 hours of driving, or 90 minutes at night, then every 30 minutes | "Time for a Break", one chime |
 | Suspected drowsiness | Sleep posture for 8% of the last 5 minutes (24 seconds in total), at most every 15 minutes | "You Seem Drowsy", one chime |
-| Possible sleep | Sleep posture for 8 of the last 10 seconds | "Are You Awake?", one chime |
-| Likely sleep | 5 seconds later, unless the posture has been absent for 2 seconds | "WAKE UP", loud alarm until it has |
+| Possible sleep | Sleep posture for 8 of the last 10 seconds, or closed eyes for 4.5 of the last 5 | "Are You Awake?", one chime |
+| Likely sleep | 5 seconds later, unless the driver has looked normal for 80% of the last 2 seconds | "WAKE UP", loud alarm until it has |
 
 Sleep posture means all of these at once: a face is found, at least one eye is hard to see, the average closed-eye score is above 0.5, and the head is tipped back more than 0.17 rad from the driver's usual position. Driver monitoring misses this case. Its closed-eye check needs both eyes clearly visible, and looking up never counts as distracted.
+
+Closed eyes means both eyes are visible, without sunglasses, and the closed-eye score is above 0.6 and at least 0.3 above the driver's usual level. The head can be in any position. The usual level is the median of the last 5 minutes and needs 60 seconds of visible eyes first.
+
+> [!WARNING]
+> The closed-eye check works in daylight only. Open eyes score about 0.3 by day and 0.6 in the dark, and closed eyes score 0.7 to 0.85. In the dark, only the head-back check works, so upright closed eyes give no alert.
 
 - The usual head position is the average since the last break, from frames where both eyes are visible. Sleep alerts start after 60 seconds of those frames.
 - Sleep alerts work with openpilot engaged or not, above 10 km/h. They only inform. They do not slow the car or disengage.
@@ -35,6 +42,16 @@ Sleep posture means all of these at once: a face is found, at least one eye is h
 | `test_drowsiness.py` | Timer, alert, and signal tests |
 | `../selfdrived/tests/test_break_reminder.py` | Alert priority and failure tests |
 | `../../cereal/custom.capnp` | `DrowsinessState` fields |
+
+## Test while parked
+
+Do not close your eyes on the road to test this. The driver camera preview runs the same alerts as if the car were moving. On the comma four, park in daylight, turn the car off, and open "driver camera preview" in the device settings.
+
+1. Keep your eyes open until the screen shows "ready: close your eyes", about a minute.
+2. Close your eyes. "Are You Awake?" sounds after about 5 seconds and "WAKE UP" about 5 seconds later.
+3. Open your eyes. The alarm stops within about 2 seconds.
+
+"too dark for this test" means the light is too low for the check. The preview does not change the break timer.
 
 ## Rules to keep
 
@@ -65,6 +82,18 @@ The limits were chosen using these same drives, so these numbers are a best case
 
 The share of time with eyes closed, a common drowsiness measure, did not separate drowsy from alert driving here.
 
+### Closed eyes in daylight
+
+The recorded drives include one clear daytime episode of closed eyes, about 11 seconds, and one probable episode of about 28 seconds. Neither got an alert before this check. Driver monitoring missed the first because the score reached about 0.83 and its limit is 0.865.
+
+The closed-eye check was run on 14.7 hours, 57 drives, of which 3.2 hours were in daylight:
+
+- Both episodes get the warning and the loud alarm. In the first, the warning comes about 5 seconds in. In the second, the score rises slowly and the warning comes about 22 seconds in.
+- It adds alerts at 4 other times: 1 in daylight and 3 after dark. Two of the 4 reach the loud alarm. Whether the eyes were closed is unknown.
+- Lowering the required rise from 0.3 to 0.27 doubles the number of alerts.
+
+The limits were chosen on these same drives, so these numbers are a best case.
+
 ## Next steps
 
 1. Collect new drives with this version installed. After each one, note how sleepy the driver felt on a 1 to 9 scale (the Karolinska Sleepiness Scale). Do not drive tired to collect data.
@@ -79,7 +108,9 @@ The share of time with eyes closed, a common drowsiness measure, did not separat
 - Night uses solar time from GPS longitude, so it can differ from clock time by an hour or more. Without GPS, the 2-hour limit applies.
 - The session is saved once a minute, so a restart can lose up to a minute.
 - The 3-minute eye window is not saved across restarts.
-- The sleep alerts recognize one posture, seen in one driver. Sunglasses, other seating positions, and other drivers are untested.
+- If the eyes stay closed for more than half of the last 5 minutes, or of the time since the check started, closed becomes the usual level and the alarm stops.
+- A sudden change to darkness, such as a tunnel, can look like closed eyes. This is untested.
+- The sleep alerts are tuned on one driver. Sunglasses, other seating positions, and other drivers are untested.
 - A driver who starts the drive with the head tipped back gets a wrong usual position.
 - Signal timing assumes 20 camera frames a second. Dropped frames make closures look shorter.
 

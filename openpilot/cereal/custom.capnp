@@ -27,6 +27,14 @@ struct DrowsinessState @0x81c2f05a394cf4af {
   drowsyFraction @11 :Float32;
   drowsyReminder @12 :Bool;  # true in one message per reminder
 
+  eyesClosedCheck @13 :EyesClosedCheck;
+  enum EyesClosedCheck {
+    learning @0;  # needs more time with the eyes visible
+    ready @1;
+    unavailable @2;  # open eyes already score too close to closed ones, common in the dark
+  }
+  openEyeLevel @14 :Float32;  # the driver's usual closed-eye score, 0 while learning
+
   # logged for tuning, not used for alerts
   eyesObserved @3 :Float32;  # share of the last 3 minutes with both eyes visible
   eyeClosure @4 :Float32;  # share of that visible time with eyes closed (PERCLOS)

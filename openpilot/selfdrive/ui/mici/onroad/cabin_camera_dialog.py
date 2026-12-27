@@ -2,7 +2,7 @@ import math
 import numpy as np
 import raylib_nb as rl
 from opendbc.car.structs import car
-from openpilot.cereal import log, messaging
+from openpilot.cereal import custom, log, messaging
 from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.monitoring.policy import DRIVER_MONITOR_SETTINGS
@@ -47,6 +47,23 @@ ALERT_SOUNDS = {
   AlertLevel.three: AudibleAlert.warningImmediateUser,
 }
 
+SleepAlert = custom.DrowsinessState.SleepAlert
+EyesClosedCheck = custom.DrowsinessState.EyesClosedCheck
+
+# mirrors the sleepPosture events
+SLEEP_ALERTS = {
+  SleepAlert.warning: (Alert("Are You Awake?", "Look at the Road", AlertSize.mid, AlertStatus.userPrompt,
+                             VisualAlert.none, "sleepPostureWarning/permanent"), AudibleAlert.prompt),
+  SleepAlert.critical: (Alert("WAKE UP", "Pull Over When Safe", AlertSize.full, AlertStatus.critical,
+                              VisualAlert.steerRequired, "sleepPostureCritical/permanent"), AudibleAlert.warningImmediateUser),
+}
+
+EYES_CLOSED_STATUS = {
+  EyesClosedCheck.learning: "keep eyes open: learning",
+  EyesClosedCheck.ready: "ready: close your eyes",
+  EyesClosedCheck.unavailable: "too dark for this test",
+}
+
 DM_SETTINGS = DRIVER_MONITOR_SETTINGS()
 BLINK_OPEN = 0.5  # blink prob below which the eye icon is fully lit
 
@@ -69,9 +86,19 @@ FACE_FRAME_RADIUS = 18
 FACE_FRAME_LEG = 18  # straight part of each corner bracket, the middle of each side is left open
 
 
-def dm_alert() -> Alert | None:
+def current_alert() -> tuple[Alert | None, int]:
+  """The alert and its sound. As in a drive, a sleep alert only replaces the first driver monitoring alert."""
   dm_state = ui_state.sm["driverMonitoringState"]
-  return DM_ALERTS.get((dm_state.activePolicy == log.DriverMonitoringState.MonitoringPolicy.vision, dm_state.alertLevel.raw))
+  level = dm_state.alertLevel.raw
+  sleep_alert = ui_state.sm["drowsinessState"].sleepAlert.raw if ui_state.sm.alive["drowsinessState"] else SleepAlert.none
+  if level <= AlertLevel.one and sleep_alert in SLEEP_ALERTS:
+    return SLEEP_ALERTS[sleep_alert]
+  vision = dm_state.activePolicy == log.DriverMonitoringState.MonitoringPolicy.vision
+  return DM_ALERTS.get((vision, level)), ALERT_SOUNDS.get(level, AudibleAlert.none)
+
+
+def dm_alert() -> Alert | None:
+  return current_alert()[0]
 
 
 def ring_color(fraction: float, low: tuple[int, int, int], high: tuple[int, int, int]) -> rl.Color:
@@ -163,7 +190,7 @@ class BaseCabinCameraDialog(Widget):
   def show_event(self):
     super().show_event()
     ui_state.params.put_bool("IsDriverViewEnabled", True)
-    self._publish_alert_sound(None)
+    self._publish_alert_sound(AudibleAlert.none)
     device.set_override_interactive_timeout(300)
     ui_state.params.remove("DriverTooDistracted")
     self._pm = messaging.PubMaster(['selfdriveState'])
@@ -205,7 +232,12 @@ class BaseCabinCameraDialog(Widget):
     self._phone_prob_filter.update(dd.phoneProb)
     self._phone_detected_filter.update(dd.phoneProb > DM_SETTINGS._PHONE_THRESH)
 
-    status = tr("driver detected") if face_detected else tr("looking for driver")
+    if not face_detected:
+      status = tr("looking for driver")
+    elif ui_state.sm.alive["drowsinessState"]:
+      status = EYES_CLOSED_STATUS[ui_state.sm["drowsinessState"].eyesClosedCheck.raw]
+    else:
+      status = tr("driver detected")
     if status != self._status_label.text:
       self._status_label.set_text(status)
       self._status_changed_time = rl.get_time()
@@ -220,12 +252,11 @@ class BaseCabinCameraDialog(Widget):
     if not self._camera_view.frame:
       gui_label(content_rect, tr("camera starting"), font_size=54, font_weight=FontWeight.BOLD, alignment=TextAlignment.CENTER)
       rl.end_scissor_mode()
-      self._publish_alert_sound(None)
+      self._publish_alert_sound(AudibleAlert.none)
       return
 
-    dm_state = ui_state.sm["driverMonitoringState"]
-    self._publish_alert_sound(dm_state)
-    alert = dm_alert()
+    alert, sound = current_alert()
+    self._publish_alert_sound(sound)
 
     self._draw_face_detection(content_rect)
     self._render_status(content_rect, alert is None)
@@ -238,9 +269,9 @@ class BaseCabinCameraDialog(Widget):
     self._render_left_panel(rl.Rectangle(rect.x, rect.y, SIDE_PANEL_WIDTH, rect.height), alert)
 
   def _render_status(self, rect: rl.Rectangle, visible: bool):
-    # "looking for driver" stays up, "driver detected" hides after a bit
+    # "driver detected" hides after a bit, the rest stays up
     face_detected = ui_state.sm["driverMonitoringState"].visionPolicyState.faceDetected
-    settled = face_detected and rl.get_time() - self._status_changed_time > STATUS_HIDE_TIME
+    settled = face_detected and not ui_state.sm.alive["drowsinessState"] and rl.get_time() - self._status_changed_time > STATUS_HIDE_TIME
     alpha = self._status_alpha_filter.update(visible and not settled)
     if alpha < 0.01:
       return
@@ -275,14 +306,13 @@ class BaseCabinCameraDialog(Widget):
     draw_ring(phone_center, phone_prob, ring_color(phone_prob, CONE_COLOR_GREEN, CONE_COLOR_ORANGE))
     draw_icon(self._phone_icon, phone_center, DIMMED_ICON_ALPHA + (ICON_ALPHA - DIMMED_ICON_ALPHA) * self._phone_detected_filter.x)
 
-  def _publish_alert_sound(self, dm_state):
+  def _publish_alert_sound(self, sound: int):
     """Publish selfdriveState with only alertSound field set"""
     if self._pm is None:
       return
 
     msg = messaging.new_message('selfdriveState')
-    if dm_state is not None:
-      msg.selfdriveState.alertSound = ALERT_SOUNDS.get(dm_state.alertLevel.raw, AudibleAlert.none)
+    msg.selfdriveState.alertSound = sound
     self._pm.send('selfdriveState', msg)
 
   def _draw_face_detection(self, rect: rl.Rectangle):

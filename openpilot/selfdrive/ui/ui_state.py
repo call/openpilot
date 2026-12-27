@@ -61,6 +61,7 @@ class UIState:
         "pandaStates",
         "carParams",
         "driverMonitoringState",
+        "drowsinessState",
         "carState",
         "driverStateV2",
         "narrowRoadCameraState",

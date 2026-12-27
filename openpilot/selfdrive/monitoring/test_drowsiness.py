@@ -205,3 +205,74 @@ class TestSleepPosture(OpenpilotTestCase):
       self.asleep(4)
       self.run_posture(16)
     assert self.drowsy_reminders == 2
+
+
+class TestEyesClosed(OpenpilotTestCase):
+  OPEN = 0.3
+  CLOSED = 0.8
+
+  def setup_method(self):
+    self.monitor = DrowsinessMonitor()
+
+  def look(self, seconds, blink=OPEN, eyes=0.95, moving=True, sunglasses=0.):
+    """Returns when each alert level was first reached, in seconds."""
+    d = log.DriverStateV2.new_message().leftDriverData
+    d.faceProb, d.leftEyeProb, d.rightEyeProb = 0.95, eyes, eyes
+    d.leftBlinkProb = d.rightBlinkProb = blink
+    d.sunglassesProb = sunglasses
+    reached = {}
+    for i in range(round(seconds / DT_DMON)):
+      self.monitor.update_eyes_closed(d, moving)
+      reached.setdefault(str(signals(self.monitor).sleepAlert), i * DT_DMON)
+    return reached
+
+  def check(self):
+    return str(signals(self.monitor).eyesClosedCheck)
+
+  def test_warns_then_escalates_with_the_head_upright(self):
+    self.look(90)
+    reached = self.look(20, blink=self.CLOSED)
+    self.assertAlmostEqual(reached['warning'], 4.5, delta=0.1)
+    self.assertAlmostEqual(reached['critical'], 9.5, delta=0.2)
+
+  def test_opening_the_eyes_ends_the_alarm(self):
+    self.look(90)
+    self.look(20, blink=self.CLOSED)
+    assert list(self.look(30))[-1] == 'none'
+
+  def test_normal_blinks_do_not_keep_the_alarm_going(self):
+    self.look(90)
+    self.look(20, blink=self.CLOSED)
+    for _ in range(2):
+      self.look(1.2)
+      self.look(0.2, blink=self.CLOSED)
+    assert str(signals(self.monitor).sleepAlert) == 'none'
+
+  def test_blinks_and_glances_down_do_not_alert(self):
+    self.look(90)
+    for _ in range(20):
+      assert list(self.look(3, blink=self.CLOSED)) == ['none']
+      self.look(2)
+
+  def test_needs_time_to_learn_the_open_eyes(self):
+    self.look(50)
+    assert self.check() == 'learning'
+    assert list(self.look(5, blink=self.CLOSED)) == ['none']
+    self.look(10)
+    assert self.check() == 'ready'
+
+  def test_open_eyes_that_score_high_in_the_dark_do_not_alert(self):
+    assert list(self.look(5 * MINUTE, blink=0.7)) == ['none']
+    assert self.check() == 'unavailable'
+    assert list(self.look(20, blink=0.85)) == ['none']
+
+  def test_follows_the_light(self):
+    self.look(10 * MINUTE, blink=0.7)
+    self.look(5 * MINUTE)
+    assert self.check() == 'ready'
+    assert 'warning' in self.look(10, blink=self.CLOSED)
+
+  def test_no_alert_when_stopped_or_the_eyes_are_hidden(self):
+    self.look(90)
+    for hidden in ({'moving': False}, {'eyes': 0.3}, {'sunglasses': 1.}):
+      assert list(self.look(20, blink=self.CLOSED, **hidden)) == ['none']
